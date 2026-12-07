@@ -1,0 +1,21 @@
+{
+  "@microsoft/generator-sharepoint": {
+    "plusBeta": false,
+    "isCreatingSolution": true,
+    "nodeVersion": "18.18.0",
+    "sdksVersions": {
+      "@microsoft/microsoft-graph-client": "3.0.2",
+      "@microsoft/teams-js": "2.24.0"
+    },
+    "version": "1.20.0",
+    "libraryName": "Lobby",
+    "libraryId": "c94ba045-dcec-4142-92ee-c1063ca97bf8",
+    "environment": "spo",
+    "packageManager": "npm",
+    "solutionName": "Lobby",
+    "solutionShortDescription": "Lobby SharePoint web part",
+    "skipFeatureDeployment": true,
+    "isDomainIsolated": false,
+    "componentType": "webpart"
+  }
+}

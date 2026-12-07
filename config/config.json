@@ -1,0 +1,18 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/config.2.0.schema.json",
+  "version": "2.0",
+  "bundles": {
+    "lobby-web-part": {
+      "components": [
+        {
+          "entrypoint": "./lib/webparts/advanceSearch/AdvanceSearchWebPart.js",
+          "manifest": "./src/webparts/advanceSearch/AdvanceSearchWebPart.manifest.json"
+        }
+      ]
+    }
+  },
+  "externals": {},
+  "localizedResources": {
+    "AdvanceSearchWebPartStrings": "lib/webparts/advanceSearch/loc/{locale}.js"
+  }
+}
