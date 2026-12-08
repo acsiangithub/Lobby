@@ -358,7 +358,7 @@ export const itemMatchesFilter = (
 
   if (selectedValues.length === 0) return true;
 
-  if (colId === "AuthorTitle" || colId === "EditorTitle" || colId === "ReviewedByTitle") {
+  if (colId === "AuthorTitle" || colId === "EditorTitle") {
     let personEmail = "";
     let personTitle = "";
     if (colId === "AuthorTitle") {
@@ -367,9 +367,6 @@ export const itemMatchesFilter = (
     } else if (colId === "EditorTitle") {
       personEmail = item.EditorEmail || "";
       personTitle = item.EditorTitle || "";
-    } else if (colId === "ReviewedByTitle") {
-      personEmail = item.ReviewedByEmail || "";
-      personTitle = item.ReviewedByTitle || "";
     }
 
     const empty = !personTitle && !personEmail;

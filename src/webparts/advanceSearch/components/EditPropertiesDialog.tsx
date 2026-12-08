@@ -1045,7 +1045,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
     );
 
     Promise.all([
-      checkUserWritePermissions(sp, "Clients & Products", itemIds),
+      checkUserWritePermissions(sp, "Lobby", itemIds),
       confidentialItems.length > 0 && currentUserEmail
         ? Promise.all([
             getSenderUserAccessMatrix(sp, currentUserEmail),

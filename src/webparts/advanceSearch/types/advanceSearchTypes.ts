@@ -28,8 +28,6 @@ export type doclib_AllProducts = {
   DocVersion?: number | string | null;
   LongProductName?: string;
   DocumentStatus?: string;
-  ReviewedByTitle?: string;
-  ReviewedByEmail?: string;
   DocumentLanguage?: string;
   ExpiryDate?: Date | null;
   NextReviewDate?: Date | null;

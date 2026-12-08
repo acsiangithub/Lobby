@@ -3,7 +3,7 @@
   "solution": {
     "name": "lobby-client-side-solution",
     "id": "c94ba045-dcec-4142-92ee-c1063ca97bf8",
-    "version": "1.0.0.10",
+    "version": "1.0.0.11",
     "includeClientSideAssets": true,
     "skipFeatureDeployment": true,
     "isDomainIsolated": false,

@@ -353,7 +353,6 @@ const exportToExcelCsv = (items: doclib_AllProducts[], customFileName: string = 
     "Created by",
     "Modified",
     "Modified by",
-    "Reviewed By",
     "Document Language",
     "Alerts",
     "Product Name",
@@ -407,7 +406,6 @@ const exportToExcelCsv = (items: doclib_AllProducts[], customFileName: string = 
       escapeCsv(item.AuthorTitle),
       escapeCsv(item.Modified),
       escapeCsv(item.EditorTitle),
-      escapeCsv(item.ReviewedByTitle),
       escapeCsv(item.DocumentLanguage),
       escapeCsv(item.Alerts),
       escapeCsv(item.LongProductName),
@@ -1716,7 +1714,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       let targetViewId = defaultLibraryViewId;
 
       if ((!targetListId || !targetViewId) && activeSp) {
-        const list = activeSp.web.lists.getByTitle("Clients & Products");
+        const list = activeSp.web.lists.getByTitle("Lobby");
         const [listData, defaultViewData] = await Promise.all([
           list.select("Id")().catch(() => null),
           list.defaultView
@@ -2191,7 +2189,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
 
   const buildSearchQuery = (filters: ISearchFilterCriteria): string => {
     const clauses: string[] = [];
-    const searchPath = `${props.urlSite.replace(/\/$/, "")}/Products/*`;
+    const searchPath = `${props.urlSite.replace(/\/$/, "")}/Lobby%20Library/*`;
     clauses.push(`Path:"${searchPath}"`);
     clauses.push("IsDocument:1");
 
@@ -2734,9 +2732,6 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       } else if (columnId === "EditorTitle") {
         personEmail = item.EditorEmail || "";
         personTitle = item.EditorTitle || "";
-      } else if (columnId === "ReviewedByTitle") {
-        personEmail = item.ReviewedByEmail || "";
-        personTitle = item.ReviewedByTitle || "";
       } else {
         personTitle = String(row.getValue(columnId) || "");
       }
@@ -3107,31 +3102,6 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     if (hasEmpty) {
       result.unshift("(Empty)");
     }
-    return result;
-  }, [getItemsFilteredExcluding]);
-
-  const reviewedByOptions = useMemo(() => {
-    const items = getItemsFilteredExcluding("ReviewedByTitle");
-    const unique = new Set<string>();
-    let hasEmpty = false;
-    items.forEach((item) => {
-      const raw = item.ReviewedByTitle;
-      if (!raw || raw.trim() === "") {
-        hasEmpty = true;
-      } else {
-        raw.split(/[\r\n;,]+/).forEach((val) => {
-          const trimmed = val.trim();
-          if (trimmed) unique.add(trimmed);
-        });
-      }
-    });
-    const result: string[] = Array.from(unique).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: "base" })
-    );
-    if (hasEmpty) {
-      result.unshift("(Empty)");
-    }
-    result.unshift("Me");
     return result;
   }, [getItemsFilteredExcluding]);
 
@@ -4188,19 +4158,6 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         },
       },
       {
-        accessorKey: "ReviewedByTitle",
-        header: "Reviewed By",
-        filterVariant: "multi-select",
-        filterSelectOptions: reviewedByOptions,
-        filterFn: personFilterFn,
-        size: 150,
-        minSize: 140,
-        Cell: ({ cell }) => {
-          const raw = String(cell.getValue() || "").trim();
-          return <span>{raw || "-"}</span>;
-        },
-      },
-      {
         accessorKey: "DocumentLanguage",
         header: "Document Language",
         filterVariant: "multi-select",
@@ -4302,7 +4259,6 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       customerNameOptions,
       documentStatusOptions,
       documentLanguageOptions,
-      reviewedByOptions,
       authorOptions,
       editorOptions,
       alertsOptions,
@@ -5102,7 +5058,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
                 flexShrink: 0,
               }}
             >
-              Search Clients & Products
+              Search Lobby
             </Typography>
             {appliedFilterChips.length > 0 && (
               <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 0.5 }}>

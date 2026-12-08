@@ -38,12 +38,6 @@ export const mapSharePointItemsToProducts = (
     const authorEmail = item.Author?.EMail || item.Author?.Email || "";
     const authorTitle = item.Author?.Title || "";
     const createdDate = item.Created ? new Date(item.Created) : null;
-    const reviewedByEmail = Array.isArray(item.ReviewActionTakenBy)
-      ? item.ReviewActionTakenBy.map((u: any) => u.EMail || u.Email).filter(Boolean).join(", ")
-      : (item.ReviewActionTakenBy?.EMail || item.ReviewActionTakenBy?.Email || "");
-    const reviewedByTitle = Array.isArray(item.ReviewActionTakenBy)
-      ? item.ReviewActionTakenBy.map((u: any) => u.Title).filter(Boolean).join(", ")
-      : (item.ReviewActionTakenBy?.Title || "");
     const expiryDate = item.Expiry_x0020_Date ? new Date(item.Expiry_x0020_Date) : null;
     const nextReviewDate = item.Next_x0020_Review_x0020_Date ? new Date(item.Next_x0020_Review_x0020_Date) : null;
 
@@ -104,8 +98,6 @@ export const mapSharePointItemsToProducts = (
       DocVersion: item.DocVersion !== undefined && item.DocVersion !== null ? item.DocVersion : (item.OData__UIVersionString ?? null),
       LongProductName: longProductNames || item.LongProductName || "",
       DocumentStatus: choiceToString(item.Document_x0020_Status),
-      ReviewedByTitle: reviewedByTitle,
-      ReviewedByEmail: reviewedByEmail,
       DocumentLanguage: choiceToString(item.Document_x0020_Language),
       ExpiryDate: expiryDate,
       NextReviewDate: nextReviewDate,
@@ -334,7 +326,7 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
   if (!sp) return defaultResult;
 
   try {
-    const list = sp.web.lists.getByTitle("Clients & Products");
+    const list = sp.web.lists.getByTitle("Lobby");
 
     const [fields, defaultView, listInfo] = await Promise.all([
       list.fields
@@ -350,11 +342,11 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
             .then((views: any[]) => (views && views.length > 0 ? (views.find((v: any) => v.DefaultView) || views[0]) : null))
         )
         .catch((err: any) => {
-          console.warn("Could not retrieve defaultView for Clients & Products:", err);
+          console.warn("Could not retrieve defaultView for Lobby:", err);
           return null;
         }),
       list.select("Id")().catch((err: any) => {
-        console.warn("Could not retrieve list Id for Clients & Products:", err);
+        console.warn("Could not retrieve list Id for Lobby:", err);
         return null;
       }),
     ]);
@@ -449,7 +441,7 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
       defaultViewId: defaultView?.Id || undefined,
     };
   } catch (err) {
-    console.warn("Could not load field metadata from Clients & Products:", err);
+    console.warn("Could not load field metadata from Lobby:", err);
     return defaultResult;
   }
 };
@@ -542,7 +534,7 @@ export const loadRecordsBatch = async (
   pageSize: number = 500
 ): Promise<IBatchLoadResult> => {
   let itemsQuery = sp.web.lists
-    .getByTitle("Clients & Products")
+    .getByTitle("Lobby")
     .items.select(
       "Id",
       "Title",
@@ -576,14 +568,11 @@ export const loadRecordsBatch = async (
       "OData__dlc_DocId",
       "DocVersion",
       "Document_x0020_Status",
-      "ReviewActionTakenBy/Id",
-      "ReviewActionTakenBy/Title",
-      "ReviewActionTakenBy/EMail",
       "Document_x0020_Language",
       "Expiry_x0020_Date",
       "Next_x0020_Review_x0020_Date"
     )
-    .expand("PIMProductCode", "Editor", "Author", "ReviewActionTakenBy")
+    .expand("PIMProductCode", "Editor", "Author")
     .orderBy("Id", false)
     .top(pageSize);
 
@@ -609,7 +598,7 @@ export const fetchSingleProductItem = async (
   if (!sp || !itemId || itemId <= 0) return null;
   try {
     const batch = await sp.web.lists
-      .getByTitle("Clients & Products")
+      .getByTitle("Lobby")
       .items.select(
         "Id",
         "Title",
@@ -652,14 +641,11 @@ export const fetchSingleProductItem = async (
         "OData__dlc_DocId",
         "DocVersion",
         "Document_x0020_Status",
-        "ReviewActionTakenBy/Id",
-        "ReviewActionTakenBy/Title",
-        "ReviewActionTakenBy/EMail",
         "Document_x0020_Language",
         "Expiry_x0020_Date",
         "Next_x0020_Review_x0020_Date"
       )
-      .expand("PIMProductCode", "DocumentType", "SubDocumentType", "Editor", "Author", "ReviewActionTakenBy")
+      .expand("PIMProductCode", "DocumentType", "SubDocumentType", "Editor", "Author")
       .filter(`Id eq ${itemId}`)
       .top(1)();
 
@@ -960,7 +946,7 @@ export const fetchSingleProductItem = async (
     if (shouldBackfillSp && Object.keys(backfillPayload).length > 0) {
       console.log(`[AdvanceSearch] Auto-syncing updated properties to lookup/text columns for item ${itemId}:`, backfillPayload);
       sp.web.lists
-        .getByTitle("Clients & Products")
+        .getByTitle("Lobby")
         .items.getById(itemId)
         .update(backfillPayload)
         .then(() => {
@@ -1094,7 +1080,7 @@ export const searchRecords = async (
         const batchPromises = batchSlices.map((slice) => {
           const filter = slice.map((id) => `Id eq ${id}`).join(" or ");
           return sp.web.lists
-            .getByTitle("Clients & Products")
+            .getByTitle("Lobby")
             .items.select(
               "Id",
               "Title",
@@ -1127,14 +1113,11 @@ export const searchRecords = async (
               "OData__dlc_DocId",
               "DocVersion",
               "Document_x0020_Status",
-              "ReviewActionTakenBy/Id",
-              "ReviewActionTakenBy/Title",
-              "ReviewActionTakenBy/EMail",
               "Document_x0020_Language",
               "Expiry_x0020_Date",
               "Next_x0020_Review_x0020_Date"
             )
-            .expand("PIMProductCode", "Editor", "Author", "ReviewActionTakenBy")
+            .expand("PIMProductCode", "Editor", "Author")
             .filter(filter)
             .top(CHUNK_SIZE)();
         });
@@ -1396,7 +1379,7 @@ export const searchSharePointUsers = async (
 
 export const checkUserWritePermissions = async (
   sp: SPFI,
-  listTitle: string = "Clients & Products",
+  listTitle: string = "Lobby",
   itemIds?: number[]
 ): Promise<boolean> => {
   if (!sp) return false;
@@ -1461,7 +1444,7 @@ export const loadItemDetailsForEdit = async (
   itemId: number
 ): Promise<ILoadedItemForEdit> => {
   const raw = await sp.web.lists
-    .getByTitle("Clients & Products")
+    .getByTitle("Lobby")
     .items.getById(itemId)
     .select(
       "Id",
@@ -1895,7 +1878,7 @@ export const updateItemProperties = async (
 ): Promise<void> => {
   if (!sp || !itemIds || itemIds.length === 0) return;
 
-  const list = sp.web.lists.getByTitle("Clients & Products");
+  const list = sp.web.lists.getByTitle("Lobby");
 
   const combinedUpdatePayload: Record<string, any> = {};
   const taxonomyValues: { FieldName: string; FieldValue: string }[] = [];
@@ -1931,7 +1914,7 @@ export const updateItemProperties = async (
     combinedUpdatePayload["PIM_x0020_Product_x0020_Code"] = productCodes || null;
     combinedUpdatePayload["PIMProductCodeId"] = resolvedProductIds;
 
-    // Step B2: Sync Business_x0020_Line and Country from selected products to Clients & Products list (Multi-Choice columns expect string[])
+    // Step B2: Sync Business_x0020_Line and Country from selected products to Lobby list (Multi-Choice columns expect string[])
     const uniqueBLs: string[] = [];
     const blSet = new Set<string>();
     products.forEach((p) => {
