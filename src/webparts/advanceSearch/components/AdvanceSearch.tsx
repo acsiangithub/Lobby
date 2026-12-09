@@ -1119,6 +1119,47 @@ const INITIAL_DATE_FILTERS: IDateFiltersState = {
   Modified: { from: null, to: null },
 };
 
+const getProgressStatusMessage = (
+  row: doclib_AllProducts,
+  currentUserEmail: string
+): string | null => {
+  const progressStatus = String(row.ProgressStatus || "").trim();
+  const confirmation = row.Confirmation || "";
+  const modifiedTime = row.Modified ? new Date(row.Modified).getTime() : NaN;
+  const minutesSinceModified = (Date.now() - modifiedTime) / 60000;
+  const editorEmail = (row.EditorEmail || "").toLowerCase();
+  const currentUserIsEditor =
+    Boolean(currentUserEmail) &&
+    editorEmail === currentUserEmail.toLowerCase();
+
+  if (progressStatus === "New" || progressStatus === "AITagging") {
+    return "Loading in progress (AI tagging)";
+  }
+  if (progressStatus === "SetPermission") {
+    return "Loading in progress";
+  }
+  if (progressStatus === "LogicTagging") {
+    return "Loading in progress (Logic-based tagging)";
+  }
+  if (
+    confirmation === "Confirmed" ||
+    confirmation === "Confirmed Version Update"
+  ) {
+    return "Loading in progress";
+  }
+  if (
+    progressStatus === "Completed" &&
+    minutesSinceModified < 1 &&
+    currentUserIsEditor
+  ) {
+    return "Update in progress";
+  }
+  if (progressStatus === "UpdateInProgress" && minutesSinceModified <= 5) {
+    return "Update in progress";
+  }
+  return null;
+};
+
 const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const [items_AllProducts, setItems_AllProducts] =
     React.useState<doclib_AllProducts[]>([]);
@@ -1246,6 +1287,8 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       );
     };
 
+    const filesToRefresh: Array<{ id: string; name: string; path: string }> = [];
+
     try {
       const webInfo = await activeSp.web.select("ServerRelativeUrl")();
       if (!webInfo.ServerRelativeUrl) {
@@ -1283,7 +1326,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             }
           }
 
-          const uploadedFile = await libraryRoot.files.addChunked(file.name, file, {
+          await libraryRoot.files.addChunked(file.name, file, {
             Overwrite: overwrite,
             progress: ({ offset }) => {
               const progress =
@@ -1294,45 +1337,11 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             },
           });
           updateStatus(id, { status: "uploaded", progress: 100 });
-
-          if (appliedSearchFilters) {
-            updateStatus(id, {
-              info:
-                "The file was uploaded but was not added to these search results. It will appear when its metadata matches the search and SharePoint has indexed it.",
-            });
-            continue;
-          }
-
-          try {
-            const listItem = await activeSp.web
-              .getFileByServerRelativePath(`${libraryRootPath}/${file.name}`)
-              .listItemAllFields.select("Id")();
-            const refreshedItem = await fetchSingleProductItemService(
-              activeSp,
-              Number(listItem.Id)
-            );
-            if (!refreshedItem) {
-              throw new Error("The uploaded file could not be loaded into the results.");
-            }
-            setItems_AllProducts((current) => [
-              refreshedItem,
-              ...current.filter((item) => item.id !== refreshedItem.id),
-            ]);
-            updateStatus(id, {
-              info:
-                "Added to the current browse data. Column filters may hide it until its metadata matches.",
-            });
-          } catch (error) {
-            const message =
-              error instanceof Error ? error.message : String(error);
-            console.error(
-              `[AdvanceSearch] Uploaded "${uploadedFile.Name}" but could not refresh its result:`,
-              error
-            );
-            updateStatus(id, {
-              warning: `Uploaded successfully, but the result could not be refreshed: ${message}`,
-            });
-          }
+          filesToRefresh.push({
+            id,
+            name: file.name,
+            path: `${libraryRootPath}/${file.name}`,
+          });
         } catch (error) {
           const message =
             error instanceof Error ? error.message : String(error);
@@ -1354,6 +1363,52 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     } finally {
       setIsUploading(false);
     }
+
+    if (filesToRefresh.length > 0) {
+      const refreshedItems = await Promise.all(
+        filesToRefresh.map(async ({ id, name, path }) => {
+          updateStatus(id, { info: "Upload complete. Refreshing table data..." });
+          try {
+            const listItem = await activeSp.web
+              .getFileByServerRelativePath(path)
+              .listItemAllFields.select("Id")();
+            const refreshedItem = await fetchSingleProductItemService(
+              activeSp,
+              Number(listItem.Id)
+            );
+            if (!refreshedItem) {
+              throw new Error("The uploaded file could not be loaded into the results.");
+            }
+            updateStatus(id, {
+              info: "Uploaded file metadata refreshed. Active filters may hide it.",
+            });
+            return refreshedItem;
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            console.error(
+              `[AdvanceSearch] Uploaded "${name}" but could not refresh its result:`,
+              error
+            );
+            updateStatus(id, {
+              warning: `Uploaded successfully, but the result could not be refreshed: ${message}`,
+            });
+            return null;
+          }
+        })
+      );
+      const successfullyRefreshedItems = refreshedItems.filter(
+        (item): item is doclib_AllProducts => item !== null
+      );
+
+      if (successfullyRefreshedItems.length > 0) {
+        setItems_AllProducts((current) => {
+          const refreshedIds = new Set(successfullyRefreshedItems.map((item) => item.id));
+          return [...successfullyRefreshedItems, ...current.filter((item) => !refreshedIds.has(item.id))]
+            .sort((a, b) => (b.id ?? 0) - (a.id ?? 0));
+        });
+      }
+    }
   };
 
   const [fieldFormatters, setFieldFormatters] = React.useState<IFieldFormatters>({
@@ -1367,33 +1422,6 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const getRowAlerts = React.useCallback(
     (row: doclib_AllProducts): string[] => {
       const results: string[] = [];
-      const rule = fieldFormatters.alerts;
-
-      if (rule) {
-        // Strict SharePoint Column Formatter evaluation:
-        // txtContent: =if((Number(@now) - Number([$Modified]))/60000 < 1 && [$Editor.email] == @me, 'Update in progress', '')
-        if (row.Modified) {
-          const modTime = new Date(row.Modified).getTime();
-          const diffMinutes = (Date.now() - modTime) / 60000;
-
-          let isMe = true;
-          if (rule.requiresEditorMe) {
-            const editorEmail = (row.EditorEmail || "").toLowerCase();
-            const editorTitle = (row.EditorTitle || "").toLowerCase();
-            const curEmail = currentUserEmail.toLowerCase();
-            const curName = currentUserName.toLowerCase();
-            isMe =
-              (Boolean(curEmail) && Boolean(editorEmail) && editorEmail === curEmail) ||
-              (Boolean(curName) && Boolean(editorTitle) && editorTitle === curName);
-          }
-
-          if (diffMinutes >= -0.5 && diffMinutes < rule.durationMinutes && isMe) {
-            results.push(rule.text);
-          }
-        }
-        // When column format rule exists, it outputs '' when condition is false, hiding underlying text
-        return results;
-      }
 
       if (row.Alerts && row.Alerts.trim()) {
         row.Alerts.split(/[\r\n;,]+/).forEach((a) => {
@@ -1402,6 +1430,43 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             results.push(trimmed);
           }
         });
+      }
+
+      const progressStatusMessage = getProgressStatusMessage(row, currentUserEmail);
+      if (
+        progressStatusMessage &&
+        !results.some(
+          (alert) =>
+            alert.toLowerCase() === progressStatusMessage.toLowerCase()
+        )
+      ) {
+        results.push(progressStatusMessage);
+      }
+
+      const rule = fieldFormatters.alerts;
+      if (rule && row.Modified) {
+        const modTime = new Date(row.Modified).getTime();
+        const diffMinutes = (Date.now() - modTime) / 60000;
+
+        let isMe = true;
+        if (rule.requiresEditorMe) {
+          const editorEmail = (row.EditorEmail || "").toLowerCase();
+          const editorTitle = (row.EditorTitle || "").toLowerCase();
+          const curEmail = currentUserEmail.toLowerCase();
+          const curName = currentUserName.toLowerCase();
+          isMe =
+            (Boolean(curEmail) && Boolean(editorEmail) && editorEmail === curEmail) ||
+            (Boolean(curName) && Boolean(editorTitle) && editorTitle === curName);
+        }
+
+        if (
+          diffMinutes >= -0.5 &&
+          diffMinutes < rule.durationMinutes &&
+          isMe &&
+          !results.some((alert) => alert.toLowerCase() === rule.text.toLowerCase())
+        ) {
+          results.push(rule.text);
+        }
       }
 
       return results;
@@ -1430,7 +1495,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   });
 
   const [sorting, setSorting] = React.useState<MRT_SortingState>([
-    { id: "DocumentDate", desc: true },
+    { id: "id", desc: true },
   ]);
   const [columnVisibility, setColumnVisibility] = React.useState<MRT_VisibilityState>({});
   const [columnOrder, setColumnOrder] = React.useState<string[]>([]);
@@ -2245,10 +2310,20 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       try {
         const presets = await getGlobalViewsService(activeSp);
         if (presets && presets.length > 0) {
-          setGlobalViews(presets);
-          const activePreset = presets.find((p) => p.id === selectedViewId) || presets[0];
+          const normalizedPresets = presets.map((preset) =>
+            preset.id === "default"
+              ? { ...preset, sorting: [{ id: "id", desc: true }] }
+              : preset
+          );
+          setGlobalViews(normalizedPresets);
+          const activePreset =
+            normalizedPresets.find((p) => p.id === selectedViewId) ||
+            normalizedPresets[0];
           if (activePreset) {
-            applyPresetToTable(activePreset);
+            applyPresetToTable({
+              ...activePreset,
+              sorting: [{ id: "id", desc: true }],
+            });
           }
         }
       } catch (err) {
@@ -4019,6 +4094,40 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         },
       },
       {
+        accessorKey: "Confirmation",
+        header: "Confirmation",
+        filterVariant: "multi-select",
+        filterSelectOptions: ["Pending", "Confirmed", "Confirmed Version Update"],
+        filterFn: multiSelectFilterFn,
+        size: 170,
+        minSize: 150,
+        Cell: ({ cell }) => {
+          const value = String(cell.getValue() || "").trim();
+          return <span>{value || "-"}</span>;
+        },
+      },
+      {
+        accessorKey: "ProgressStatus",
+        header: "Progress Status",
+        filterFn: "contains",
+        size: 190,
+        minSize: 160,
+        Cell: ({ row }) => {
+          const progressStatus = String(row.original.ProgressStatus || "").trim();
+          const progressStatusMessage = getProgressStatusMessage(
+            row.original,
+            currentUserEmail
+          );
+          const text = progressStatusMessage || progressStatus;
+          const color = progressStatusMessage
+            ? "#FFA500"
+            : progressStatus === "Ready to move" || !progressStatus
+            ? "#008000"
+            : "#ff0000";
+          return <span style={{ color }}>{text}</span>;
+        },
+      },
+      {
         accessorKey: "Confidentiality",
         header: "Confidentiality",
         filterVariant: "multi-select",
@@ -4435,6 +4544,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       supplierOptions,
       customerNameOptions,
       documentStatusOptions,
+      currentUserEmail,
       documentLanguageOptions,
       authorOptions,
       editorOptions,
@@ -6112,19 +6222,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
                     </Alert>
                   )}
                   {item.info && (
-                    <Alert
-                      severity="info"
-                      sx={{ mt: 0.75 }}
-                      action={
-                        <Button
-                          color="inherit"
-                          size="small"
-                          onClick={handleRefresh}
-                        >
-                          Browse full library
-                        </Button>
-                      }
-                    >
+                    <Alert severity="info" sx={{ mt: 0.75 }}>
                       {item.info}
                     </Alert>
                   )}

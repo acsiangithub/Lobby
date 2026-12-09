@@ -12,6 +12,8 @@ export type doclib_AllProducts = {
   fileUrl: string;
   Confidentiality: string;
   Alerts: string;
+  ProgressStatus?: string;
+  Confirmation?: string;
   Modified?: Date | null;
   EditorEmail?: string;
   EditorTitle?: string;

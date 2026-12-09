@@ -304,7 +304,10 @@ export const getSemanticConfidentialityStyle = (val: string): IChipStyle | null 
 // Semantic style for Alerts (e.g. "Update in progress" matching SharePoint column formatting JSON: #FFA500)
 export const getSemanticAlertStyle = (val: string): IChipStyle | null => {
   const clean = val.trim().toLowerCase();
-  if (clean.includes("update in progress")) {
+  if (
+    clean.includes("update in progress") ||
+    clean.includes("loading in progress")
+  ) {
     return { bg: "#fff4e5", border: "#FFA500", text: "#d97706" };
   }
   return null;
