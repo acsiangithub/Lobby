@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import { IAdvanceSearchProps } from "./IAdvanceSearchProps";
 import { sp } from "../AdvanceSearchWebPart";
 import { spfi, SPFx, SPFI } from "@pnp/sp";
+import "@pnp/sp/files";
+import "@pnp/sp/folders";
 import {
   MaterialReactTable,
   useMaterialReactTable,
@@ -22,6 +24,8 @@ import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import LinearProgress from "@mui/material/LinearProgress";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import ShareIcon from "@mui/icons-material/Share";
@@ -37,6 +41,7 @@ import PublicIcon from "@mui/icons-material/Public";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import PersonIcon from "@mui/icons-material/Person";
 import SaveIcon from "@mui/icons-material/Save";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
@@ -129,6 +134,24 @@ import EditPropertiesDialog from "./EditPropertiesDialog";
 import FilePreviewDialog from "./FilePreviewDialog";
 
 const BATCH_SIZE = 500;
+
+type IUploadStatus = {
+  id: string;
+  name: string;
+  status: "queued" | "uploading" | "uploaded" | "skipped" | "failed";
+  progress: number;
+  error?: string;
+  warning?: string;
+  info?: string;
+};
+
+const hasHttpStatus = (error: unknown): error is { status: unknown } =>
+  typeof error === "object" &&
+  error !== null &&
+  "status" in error;
+
+const isHttpNotFound = (error: unknown): boolean =>
+  hasHttpStatus(error) && error.status === 404;
 
 const DateFilterControl: React.FC<{
   column: { getFilterValue: () => unknown; setFilterValue: (value: unknown) => void };
@@ -1159,6 +1182,13 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const [taxonomyLoading, setTaxonomyLoading] = React.useState(false);
   const [isShareDialogOpen, setIsShareDialogOpen] = React.useState(false);
   const [selectedRowsData, setSelectedRowsData] = React.useState<any[]>([]);
+  const [isUploadDialogOpen, setIsUploadDialogOpen] = React.useState(false);
+  const [isUploading, setIsUploading] = React.useState(false);
+  const [uploadStatuses, setUploadStatuses] = React.useState<IUploadStatus[]>([]);
+  const [overwriteFileName, setOverwriteFileName] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const uploadBatchIdRef = React.useRef(0);
+  const overwriteResolverRef = React.useRef<((overwrite: boolean) => void) | null>(null);
   const [sharingConfig, setSharingConfig] = React.useState<ISharingConfig>({
     subject: "",
     message: "",
@@ -1178,6 +1208,153 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     return sp;
   }, [props.urlSite, props.context]);
   const currentUserName = props.context?.pageContext?.user?.displayName || "";
+
+  const resolveOverwritePrompt = (overwrite: boolean): void => {
+    const resolve = overwriteResolverRef.current;
+    overwriteResolverRef.current = null;
+    setOverwriteFileName(null);
+    resolve?.(overwrite);
+  };
+
+  const handleUploadSelection = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ): Promise<void> => {
+    const files = Array.from(event.currentTarget.files || []);
+    event.currentTarget.value = "";
+    if (files.length === 0) return;
+
+    const batchId = ++uploadBatchIdRef.current;
+    const entries = files.map((file, index) => ({
+      id: `${batchId}-${index}`,
+      file,
+    }));
+
+    setUploadStatuses(
+      entries.map(({ id, file }) => ({
+        id,
+        name: file.name,
+        status: "queued",
+        progress: 0,
+      }))
+    );
+    setIsUploadDialogOpen(true);
+    setIsUploading(true);
+
+    const updateStatus = (id: string, updates: Partial<IUploadStatus>): void => {
+      setUploadStatuses((current) =>
+        current.map((item) => (item.id === id ? { ...item, ...updates } : item))
+      );
+    };
+
+    try {
+      const webInfo = await activeSp.web.select("ServerRelativeUrl")();
+      if (!webInfo.ServerRelativeUrl) {
+        throw new Error("Could not determine the SharePoint site path.");
+      }
+      const webServerRelativeUrl = decodeURIComponent(
+        webInfo.ServerRelativeUrl.replace(/\/+$/, "")
+      );
+      const libraryRootPath = `${webServerRelativeUrl}/Lobby Library`;
+      const libraryRoot = activeSp.web.getFolderByServerRelativePath(libraryRootPath);
+
+      for (const { id, file } of entries) {
+        updateStatus(id, { status: "uploading", progress: 0, error: undefined });
+        try {
+          let alreadyExists = false;
+          try {
+            await activeSp.web
+              .getFileByServerRelativePath(`${libraryRootPath}/${file.name}`)
+              .select("Name")();
+            alreadyExists = true;
+          } catch (error) {
+            if (!isHttpNotFound(error)) throw error;
+          }
+
+          let overwrite = false;
+
+          if (alreadyExists) {
+            overwrite = await new Promise<boolean>((resolve) => {
+              overwriteResolverRef.current = resolve;
+              setOverwriteFileName(file.name);
+            });
+            if (!overwrite) {
+              updateStatus(id, { status: "skipped" });
+              continue;
+            }
+          }
+
+          const uploadedFile = await libraryRoot.files.addChunked(file.name, file, {
+            Overwrite: overwrite,
+            progress: ({ offset }) => {
+              const progress =
+                file.size === 0
+                  ? 100
+                  : Math.min(100, Math.round((offset / file.size) * 100));
+              updateStatus(id, { progress });
+            },
+          });
+          updateStatus(id, { status: "uploaded", progress: 100 });
+
+          if (appliedSearchFilters) {
+            updateStatus(id, {
+              info:
+                "The file was uploaded but was not added to these search results. It will appear when its metadata matches the search and SharePoint has indexed it.",
+            });
+            continue;
+          }
+
+          try {
+            const listItem = await activeSp.web
+              .getFileByServerRelativePath(`${libraryRootPath}/${file.name}`)
+              .listItemAllFields.select("Id")();
+            const refreshedItem = await fetchSingleProductItemService(
+              activeSp,
+              Number(listItem.Id)
+            );
+            if (!refreshedItem) {
+              throw new Error("The uploaded file could not be loaded into the results.");
+            }
+            setItems_AllProducts((current) => [
+              refreshedItem,
+              ...current.filter((item) => item.id !== refreshedItem.id),
+            ]);
+            updateStatus(id, {
+              info:
+                "Added to the current browse data. Column filters may hide it until its metadata matches.",
+            });
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            console.error(
+              `[AdvanceSearch] Uploaded "${uploadedFile.Name}" but could not refresh its result:`,
+              error
+            );
+            updateStatus(id, {
+              warning: `Uploaded successfully, but the result could not be refreshed: ${message}`,
+            });
+          }
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          console.error(`[AdvanceSearch] Failed to upload "${file.name}":`, error);
+          updateStatus(id, { status: "failed", error: message });
+        }
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : String(error);
+      console.error("[AdvanceSearch] Failed to access the Lobby Library:", error);
+      setUploadStatuses((current) =>
+        current.map((item) =>
+          item.status === "queued"
+            ? { ...item, status: "failed", error: message }
+            : item
+        )
+      );
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
   const [fieldFormatters, setFieldFormatters] = React.useState<IFieldFormatters>({
     businessLine: {},
@@ -1969,7 +2146,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       if (productSearchText.trim().length >= 3) {
         setLookupLoading(true);
         try {
-          const results = await searchProductsService(activeSp, productSearchText.trim(), true, false);
+          const results = await searchProductsService(activeSp, productSearchText.trim(), false, false);
           setProducts(results);
         } catch (error) {
           console.error("searchProducts error:", error);
@@ -1989,7 +2166,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       if (clientSearchText.trim().length >= 3) {
         setLookupLoading(true);
         try {
-          const results = await searchClientsService(activeSp, clientSearchText.trim(), true, false);
+          const results = await searchClientsService(activeSp, clientSearchText.trim(), false, false);
           setClients(results);
         } catch (error) {
           console.error("searchClients error:", error);
@@ -5035,6 +5212,15 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           py: 0.5,
         }}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          tabIndex={-1}
+          style={{ display: "none" }}
+          onChange={handleUploadSelection}
+        />
+
         {/* Compact, full-width Header & Search Controls Bar */}
         <Box
           sx={{
@@ -5121,6 +5307,17 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           </Box>
 
           <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<UploadFileIcon fontSize="small" />}
+              disabled={resultsLoading || isLoadingMore || isUploading}
+              onClick={() => fileInputRef.current?.click()}
+              sx={{ textTransform: "none", fontWeight: 600, fontSize: "13px", px: 2, height: "32px" }}
+            >
+              Upload
+            </Button>
+
             <Button
               variant="contained"
               color="primary"
@@ -5864,6 +6061,114 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             <MaterialReactTable table={table} />
           </LocalizationProvider>
         </Box>
+
+        <Dialog
+          open={isUploadDialogOpen}
+          onClose={() => {
+            if (!isUploading) setIsUploadDialogOpen(false);
+          }}
+          fullWidth
+          maxWidth="sm"
+        >
+          <DialogTitle>
+            {isUploading ? "Uploading to Lobby Library" : "Upload results"}
+          </DialogTitle>
+          <DialogContent dividers>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+              {uploadStatuses.map((item) => (
+                <Box key={item.id}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 2,
+                      mb: 0.5,
+                    }}
+                  >
+                    <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                      {item.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {item.status === "queued" && "Waiting"}
+                      {item.status === "uploading" && `${item.progress}%`}
+                      {item.status === "uploaded" && "Uploaded"}
+                      {item.status === "skipped" && "Skipped (kept existing)"}
+                      {item.status === "failed" && "Failed"}
+                    </Typography>
+                  </Box>
+                  <LinearProgress
+                    variant="determinate"
+                    value={item.progress}
+                    color={item.status === "failed" ? "error" : "primary"}
+                  />
+                  {item.error && (
+                    <Alert severity="error" sx={{ mt: 0.75 }}>
+                      {item.error}
+                    </Alert>
+                  )}
+                  {item.warning && (
+                    <Alert severity="warning" sx={{ mt: 0.75 }}>
+                      {item.warning}
+                    </Alert>
+                  )}
+                  {item.info && (
+                    <Alert
+                      severity="info"
+                      sx={{ mt: 0.75 }}
+                      action={
+                        <Button
+                          color="inherit"
+                          size="small"
+                          onClick={handleRefresh}
+                        >
+                          Browse full library
+                        </Button>
+                      }
+                    >
+                      {item.info}
+                    </Alert>
+                  )}
+                </Box>
+              ))}
+            </Box>
+          </DialogContent>
+          <DialogActions>
+            <Button
+              onClick={() => setIsUploadDialogOpen(false)}
+              disabled={isUploading}
+              size="small"
+            >
+              Close
+            </Button>
+          </DialogActions>
+        </Dialog>
+
+        <Dialog
+          open={overwriteFileName !== null}
+          onClose={() => resolveOverwritePrompt(false)}
+          fullWidth
+          maxWidth="xs"
+        >
+          <DialogTitle>File already exists</DialogTitle>
+          <DialogContent>
+            <Typography>
+              A file named <strong>{overwriteFileName}</strong> already exists in the
+              Lobby Library. Replace it?
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => resolveOverwritePrompt(false)} size="small">
+              Keep existing
+            </Button>
+            <Button
+              onClick={() => resolveOverwritePrompt(true)}
+              variant="contained"
+              size="small"
+            >
+              Replace
+            </Button>
+          </DialogActions>
+        </Dialog>
 
         <EmailShareDialog
           open={isShareDialogOpen}
