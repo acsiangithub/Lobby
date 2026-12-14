@@ -363,7 +363,11 @@ export const parseAlertsCustomFormatter = (
       }
 
       requiresEditorMe = condition.includes("@me") && /editor/i.test(condition);
-    } else if (foundTxtContent && !foundTxtContent.startsWith("@currentField")) {
+    } else if (
+      foundTxtContent &&
+      !foundTxtContent.startsWith("@currentField") &&
+      !/^\s*=?\s*if\s*\(/i.test(foundTxtContent)
+    ) {
       text = foundTxtContent.trim();
     }
 

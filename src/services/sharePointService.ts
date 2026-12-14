@@ -91,6 +91,19 @@ export const mapSharePointItemsToProducts = (
       CustomerName: item.Customer_x0020_Name ?? "",
       BatchNumber: item.Batch_x0020_Number ?? "",
       OriginalFilename: item.Original_x0020_Filename ?? item.OriginalFilename ?? "",
+      PossibleDuplicatedFile: choiceToString(
+        item.Possible_x0020_Duplicated_x0020_File ?? ""
+      ),
+      DocumentIdToOverwrite: choiceToString(
+        item.Document_x0020_ID_x0020_to_x0020_Overwrite ?? ""
+      ),
+      ReviewedBy: Array.isArray(item.Reviewed_x0020_by)
+        ? item.Reviewed_x0020_by
+            .map((person: any) => person?.Title || "")
+            .filter(Boolean)
+            .join("; ")
+        : item.Reviewed_x0020_by?.Title || "",
+      UploadStatus: choiceToString(item.UploadStatus ?? ""),
       OData__dlc_DocId:
         (typeof item.OData__dlc_DocId === "string" ? item.OData__dlc_DocId : "") ||
         (item.OData__dlc_DocIdUrl?.Description || item.OData__dlc_DocIdUrl?.Url || "") ||
@@ -533,7 +546,8 @@ export interface ISearchBatchResult {
 export const loadRecordsBatch = async (
   sp: SPFI,
   lastId?: number,
-  pageSize: number = 500
+  pageSize: number = 500,
+  authorId?: number
 ): Promise<IBatchLoadResult> => {
   let itemsQuery = sp.web.lists
     .getByTitle("Lobby")
@@ -569,6 +583,10 @@ export const loadRecordsBatch = async (
       "Customer_x0020_Name",
       "Batch_x0020_Number",
       "Original_x0020_Filename",
+      "Possible_x0020_Duplicated_x0020_File",
+      "Document_x0020_ID_x0020_to_x0020_Overwrite",
+      "Reviewed_x0020_by/Title",
+      "UploadStatus",
       "OData__dlc_DocId",
       "DocVersion",
       "Document_x0020_Status",
@@ -576,12 +594,22 @@ export const loadRecordsBatch = async (
       "Expiry_x0020_Date",
       "Next_x0020_Review_x0020_Date"
     )
-    .expand("PIMProductCode", "Editor", "Author")
+    .expand("PIMProductCode", "Editor", "Author", "Reviewed_x0020_by")
     .orderBy("Id", false)
     .top(pageSize);
 
+  const filters: string[] = [];
+  if (authorId !== undefined) {
+    if (!Number.isInteger(authorId) || authorId <= 0) {
+      throw new Error(`Invalid SharePoint author ID: ${authorId}`);
+    }
+    filters.push(`AuthorId eq ${authorId}`);
+  }
   if (lastId !== undefined && lastId > 0) {
-    itemsQuery = itemsQuery.filter(`Id lt ${lastId}`);
+    filters.push(`Id lt ${lastId}`);
+  }
+  if (filters.length > 0) {
+    itemsQuery = itemsQuery.filter(filters.join(" and "));
   }
 
   const batch = await itemsQuery();
@@ -644,6 +672,10 @@ export const fetchSingleProductItem = async (
         "Customer_x0020_Name",
         "Batch_x0020_Number",
         "Original_x0020_Filename",
+        "Possible_x0020_Duplicated_x0020_File",
+        "Document_x0020_ID_x0020_to_x0020_Overwrite",
+        "Reviewed_x0020_by/Title",
+        "UploadStatus",
         "OData__dlc_DocId",
         "DocVersion",
         "Document_x0020_Status",
@@ -651,7 +683,7 @@ export const fetchSingleProductItem = async (
         "Expiry_x0020_Date",
         "Next_x0020_Review_x0020_Date"
       )
-      .expand("PIMProductCode", "DocumentType", "SubDocumentType", "Editor", "Author")
+      .expand("PIMProductCode", "DocumentType", "SubDocumentType", "Editor", "Author", "Reviewed_x0020_by")
       .filter(`Id eq ${itemId}`)
       .top(1)();
 
@@ -975,7 +1007,8 @@ export const searchRecords = async (
   queryText: string,
   startRow: number = 0,
   pageSize: number = 500,
-  existingIds?: Set<number>
+  existingIds?: Set<number>,
+  authorEmail?: string
 ): Promise<ISearchBatchResult> => {
   let currentRow = startRow;
   let totalRows: number | undefined = undefined;
@@ -1001,6 +1034,7 @@ export const searchRecords = async (
     "PIMProductCodeOWSTEXT",
     "ConfidentialityOWSCHCS",
     "AlertsOWSMTXT",
+    "AuthorOWSUSER",
   ];
 
   while (allOrderedItems.length < pageSize && !hitEnd) {
@@ -1118,6 +1152,10 @@ export const searchRecords = async (
               "Customer_x0020_Name",
               "Batch_x0020_Number",
               "Original_x0020_Filename",
+              "Possible_x0020_Duplicated_x0020_File",
+              "Document_x0020_ID_x0020_to_x0020_Overwrite",
+              "Reviewed_x0020_by/Title",
+              "UploadStatus",
               "OData__dlc_DocId",
               "DocVersion",
               "Document_x0020_Status",
@@ -1125,7 +1163,7 @@ export const searchRecords = async (
               "Expiry_x0020_Date",
               "Next_x0020_Review_x0020_Date"
             )
-            .expand("PIMProductCode", "Editor", "Author")
+            .expand("PIMProductCode", "Editor", "Author", "Reviewed_x0020_by")
             .filter(filter)
             .top(CHUNK_SIZE)();
         });
@@ -1146,7 +1184,11 @@ export const searchRecords = async (
       });
 
       const mapped = mapSharePointItemsToProducts(orderedChunk);
-      allOrderedItems.push(...mapped);
+      const normalizedAuthorEmail = (authorEmail || "").trim().toLowerCase();
+      const filteredMapped = normalizedAuthorEmail
+        ? mapped.filter((item) => (item.AuthorEmail || "").trim().toLowerCase() === normalizedAuthorEmail)
+        : mapped;
+      allOrderedItems.push(...filteredMapped);
     }
   }
 
@@ -2179,6 +2221,15 @@ export const updateItemProperties = async (
 };
 
 export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
+  {
+    id: "myLobby",
+    name: "My Lobby",
+    isBuiltIn: true,
+    grouping: [],
+    sorting: [{ id: "id", desc: true }],
+    columnVisibility: {},
+    columnFilters: [],
+  },
   {
     id: "default",
     name: "All Documents",

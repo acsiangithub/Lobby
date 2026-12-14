@@ -1239,6 +1239,16 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     props.context?.pageContext?.user?.email ||
     props.context?.pageContext?.user?.loginName ||
     "";
+  const legacyUserId = (
+    props.context?.pageContext?.legacyPageContext as
+      | { userId?: number | string }
+      | undefined
+  )?.userId;
+  const parsedCurrentUserId = Number(legacyUserId);
+  const currentUserId =
+    Number.isInteger(parsedCurrentUserId) && parsedCurrentUserId > 0
+      ? parsedCurrentUserId
+      : undefined;
 
   const activeSp: SPFI = React.useMemo(() => {
     if (sp) return sp;
@@ -1483,7 +1493,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
 
   // --- View Management State ---
   const [globalViews, setGlobalViews] = React.useState<ITableViewPreset[]>(DEFAULT_GLOBAL_VIEWS);
-  const [selectedViewId, setSelectedViewId] = React.useState<string>("default");
+  const [selectedViewId, setSelectedViewId] = React.useState<string>("myLobby");
   const [viewMenuAnchorEl, setViewMenuAnchorEl] = React.useState<null | HTMLElement>(null);
   const [customViews, setCustomViews] = React.useState<ITableViewPreset[]>(() => {
     try {
@@ -1518,6 +1528,12 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     return [...globalViews, ...customViews];
   }, [globalViews, customViews]);
 
+  const visibleGlobalViews = React.useMemo(() => {
+    return props.isSiteAdmin
+      ? globalViews
+      : globalViews.filter((view) => view.id === "myLobby");
+  }, [globalViews, props.isSiteAdmin]);
+
   const currentView = React.useMemo(() => {
     return allAvailableViews.find((v) => v.id === selectedViewId) || globalViews[0] || DEFAULT_GLOBAL_VIEWS[0];
   }, [allAvailableViews, selectedViewId, globalViews]);
@@ -1548,6 +1564,15 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     const view = allAvailableViews.find((v) => v.id === viewId);
     if (view) {
       applyPresetToTable(view);
+    }
+    if (props.isSiteAdmin) {
+      if (viewId === "myLobby") {
+        void handleLoadMyLobbyRecords();
+      } else {
+        void handleLoadAllRecords();
+      }
+    } else if (viewId === "myLobby") {
+      void handleLoadMyLobbyRecords();
     }
   };
 
@@ -2295,7 +2320,18 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         setResultsLoading(true);
         setShowColumnFilters(false);
         setColumnFilters([]);
-        const result = await loadRecordsBatchService(activeSp, undefined, BATCH_SIZE);
+        if (!currentUserId) {
+          throw new Error("Cannot load My Lobby because the current SharePoint user ID is unavailable.");
+        }
+        setIsBrowseMode(true);
+        setCurrentSearchQuery("");
+        setNextSearchStartRow(undefined);
+        const result = await loadRecordsBatchService(
+          activeSp,
+          undefined,
+          BATCH_SIZE,
+          currentUserId
+        );
         setItems_AllProducts(result.items);
         setNextSkipId(result.nextSkipId);
         setHasMoreRecords(result.hasMore);
@@ -2315,10 +2351,14 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
               ? { ...preset, sorting: [{ id: "id", desc: true }] }
               : preset
           );
-          setGlobalViews(normalizedPresets);
+          const viewsWithMyLobby = normalizedPresets.some((preset) => preset.id === "myLobby")
+            ? normalizedPresets
+            : [DEFAULT_GLOBAL_VIEWS[0], ...normalizedPresets];
+          setGlobalViews(viewsWithMyLobby);
           const activePreset =
-            normalizedPresets.find((p) => p.id === selectedViewId) ||
-            normalizedPresets[0];
+            viewsWithMyLobby.find((p) => p.id === "myLobby") ||
+            viewsWithMyLobby.find((p) => p.id === selectedViewId) ||
+            viewsWithMyLobby[0];
           if (activePreset) {
             applyPresetToTable({
               ...activePreset,
@@ -2444,6 +2484,9 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     const searchPath = `${props.urlSite.replace(/\/$/, "")}/Lobby%20Library/*`;
     clauses.push(`Path:"${searchPath}"`);
     clauses.push("IsDocument:1");
+    if ((!props.isSiteAdmin || selectedViewId === "myLobby") && currentUserEmail) {
+      clauses.push(`AuthorOWSUSER:"${sanitizeKqlValue(currentUserEmail)}"`);
+    }
 
     const productClauses: string[] = [];
     filters.selectedProducts.forEach((item) => {
@@ -2571,6 +2614,40 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     return clauses.join(" AND ");
   };
 
+  const handleLoadMyLobbyRecords = async (): Promise<void> => {
+    try {
+      setResultsLoading(true);
+      setItems_AllProducts([]);
+      setIsBrowseMode(true);
+      setColumnFilters([]);
+      setShowColumnFilters(false);
+      setNextSkipId(undefined);
+      setHasMoreRecords(false);
+      setNextSearchStartRow(undefined);
+      setCurrentSearchQuery("");
+      setAppliedSearchFilters(null);
+      setIsAppliedFiltersExpanded(false);
+
+      if (!currentUserId) {
+        throw new Error("Cannot load My Lobby because the current SharePoint user ID is unavailable.");
+      }
+
+      const result = await loadRecordsBatchService(
+        activeSp,
+        undefined,
+        BATCH_SIZE,
+        currentUserId
+      );
+      setItems_AllProducts(result.items);
+      setNextSkipId(result.nextSkipId);
+      setHasMoreRecords(result.hasMore);
+    } catch (error) {
+      console.error("handleLoadMyLobbyRecords error:", error);
+    } finally {
+      setResultsLoading(false);
+    }
+  };
+
   const handleLoadAllRecords = async (): Promise<void> => {
     try {
       setResultsLoading(true);
@@ -2596,6 +2673,11 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     handleClearDialogFilters();
     setAppliedSearchFilters(null);
     setIsAppliedFiltersExpanded(false);
+
+    if (!props.isSiteAdmin || selectedViewId === "myLobby") {
+      await handleLoadMyLobbyRecords();
+      return;
+    }
 
     try {
       setResultsLoading(true);
@@ -2641,7 +2723,16 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     try {
       setIsLoadingMore(true);
       if (isBrowseMode) {
-        const result = await loadRecordsBatchService(activeSp, nextSkipId, BATCH_SIZE);
+        const needsAuthorFilter = !props.isSiteAdmin || selectedViewId === "myLobby";
+        if (needsAuthorFilter && !currentUserId) {
+          throw new Error("Cannot load the next My Lobby batch because the current SharePoint user ID is unavailable.");
+        }
+        const result = await loadRecordsBatchService(
+          activeSp,
+          nextSkipId,
+          BATCH_SIZE,
+          needsAuthorFilter ? currentUserId : undefined
+        );
         setItems_AllProducts((prev) => {
           const existingIds = new Set(prev.map((p) => p.id));
           const newUnique = result.items.filter((item) => !existingIds.has(item.id));
@@ -2660,7 +2751,8 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           currentSearchQuery,
           nextSearchStartRow ?? 0,
           BATCH_SIZE,
-          existingIds
+          existingIds,
+          !props.isSiteAdmin || selectedViewId === "myLobby" ? currentUserEmail : undefined
         );
         setItems_AllProducts((prev) => {
           const currentExistingIds = new Set(prev.map((p) => p.id));
@@ -2778,7 +2870,14 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       setAppliedSearchFilters(filters);
       setIsAppliedFiltersExpanded(false);
       setCurrentSearchQuery(queryText);
-      const result = await searchRecordsService(activeSp, queryText, 0, BATCH_SIZE);
+      const result = await searchRecordsService(
+        activeSp,
+        queryText,
+        0,
+        BATCH_SIZE,
+        undefined,
+        !props.isSiteAdmin || selectedViewId === "myLobby" ? currentUserEmail : undefined
+      );
       setItems_AllProducts(result.items);
       setNextSearchStartRow(result.nextStartRow);
       setHasMoreRecords(result.hasMore);
@@ -4341,6 +4440,46 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         },
       },
       {
+        accessorKey: "PossibleDuplicatedFile",
+        header: "Possible Duplicated File",
+        size: 170,
+        minSize: 150,
+        filterFn: "contains",
+        Cell: ({ cell, row }) => {
+          const url = String(cell.getValue() || "").trim();
+          const linkText = url.includes("/Products/Forms/")
+            ? "View documents"
+            : url.includes("https")
+            ? "View document"
+            : "";
+
+          if (!linkText) return null;
+
+          return (
+            <Button
+              size="small"
+              variant="text"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setPreviewFileItem(row.original);
+                setPreviewUrl(url);
+                setIsPreviewDialogOpen(true);
+              }}
+              sx={{
+                minWidth: 0,
+                p: 0,
+                fontSize: "12px",
+                textTransform: "none",
+                textDecoration: "underline",
+              }}
+            >
+              {linkText}
+            </Button>
+          );
+        },
+      },
+      {
         accessorKey: "OriginalFilename",
         header: "Original Filename",
         size: 180,
@@ -4356,6 +4495,39 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         header: "Document ID",
         size: 150,
         minSize: 130,
+        filterFn: "contains",
+        Cell: ({ cell }) => {
+          const raw = String(cell.getValue() || "").trim();
+          return <span>{raw || "-"}</span>;
+        },
+      },
+      {
+        accessorKey: "DocumentIdToOverwrite",
+        header: "Document ID to Overwrite",
+        size: 190,
+        minSize: 160,
+        filterFn: "contains",
+        Cell: ({ cell }) => {
+          const raw = String(cell.getValue() || "").trim();
+          return <span>{raw || "-"}</span>;
+        },
+      },
+      {
+        accessorKey: "ReviewedBy",
+        header: "Reviewed by",
+        size: 150,
+        minSize: 130,
+        filterFn: "contains",
+        Cell: ({ cell }) => {
+          const raw = String(cell.getValue() || "").trim();
+          return <span>{raw || "-"}</span>;
+        },
+      },
+      {
+        accessorKey: "UploadStatus",
+        header: "Upload Status",
+        size: 145,
+        minSize: 125,
         filterFn: "contains",
         Cell: ({ cell }) => {
           const raw = String(cell.getValue() || "").trim();
@@ -4751,7 +4923,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
               )}
             </Typography>
 
-            {globalViews.map((v) => (
+            {visibleGlobalViews.map((v) => (
               <MenuItem
                 key={v.id}
                 selected={selectedViewId === v.id}

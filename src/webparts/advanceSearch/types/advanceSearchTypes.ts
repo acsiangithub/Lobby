@@ -26,6 +26,10 @@ export type doclib_AllProducts = {
   CustomerName?: string;
   BatchNumber?: string;
   OriginalFilename?: string;
+  PossibleDuplicatedFile?: string;
+  DocumentIdToOverwrite?: string;
+  ReviewedBy?: string;
+  UploadStatus?: string;
   OData__dlc_DocId?: string;
   DocVersion?: number | string | null;
   LongProductName?: string;
