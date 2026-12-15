@@ -1486,7 +1486,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   );
 
   const [columnFilters, setColumnFilters] = React.useState<MRT_ColumnFiltersState>([]);
-  const [showColumnFilters, setShowColumnFilters] = React.useState<boolean>(false);
+  const [showColumnFilters, setShowColumnFilters] = React.useState<boolean>(true);
   const activeColumnFilters = React.useMemo(() => {
     return columnFilters.filter((f) => isFilterActive(f.value));
   }, [columnFilters]);
@@ -1542,7 +1542,10 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const applyPresetToTable = React.useCallback((view: ITableViewPreset): void => {
     setGrouping((view.grouping as MRT_GroupingState) ?? []);
     setSorting((view.sorting as MRT_SortingState) ?? []);
-    setColumnVisibility((view.columnVisibility as MRT_VisibilityState) ?? {});
+    setColumnVisibility({
+      ...((view.columnVisibility as MRT_VisibilityState) ?? {}),
+      DocumentStatus: false,
+    });
     if (view.columnOrder && view.columnOrder.length > 0) {
       setColumnOrder(view.columnOrder);
     }
@@ -2320,7 +2323,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     const loadInitialRecords = async (): Promise<void> => {
       try {
         setResultsLoading(true);
-        setShowColumnFilters(false);
+        setShowColumnFilters(true);
         setColumnFilters([]);
         if (!currentUserId) {
           throw new Error("Cannot load My Lobby because the current SharePoint user ID is unavailable.");
@@ -2622,7 +2625,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       setItems_AllProducts([]);
       setIsBrowseMode(true);
       setColumnFilters([]);
-      setShowColumnFilters(false);
+      setShowColumnFilters(true);
       setNextSkipId(undefined);
       setHasMoreRecords(false);
       setNextSearchStartRow(undefined);
@@ -2656,7 +2659,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       setItems_AllProducts([]);
       setIsBrowseMode(true);
       setColumnFilters([]);
-      setShowColumnFilters(false);
+      setShowColumnFilters(true);
       setNextSearchStartRow(undefined);
       setCurrentSearchQuery("");
 
@@ -2686,7 +2689,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       setItems_AllProducts([]);
       setIsBrowseMode(true);
       setColumnFilters([]);
-      setShowColumnFilters(false);
+      setShowColumnFilters(true);
       setNextSearchStartRow(undefined);
       setCurrentSearchQuery("");
 
@@ -5300,7 +5303,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     ),
     initialState: {
       density: "compact",
-      showColumnFilters: false,
+      showColumnFilters: true,
       columnFilters: [],
       pagination: {
         pageIndex: 0,

@@ -2227,6 +2227,49 @@ export const updateItemProperties = async (
   }
 };
 
+export const DEFAULT_COLUMN_ORDER = [
+  "filename",
+  "Confirmation",
+  "Alerts",
+  "PossibleDuplicatedFile",
+  "DocumentIdToOverwrite",
+  "LongProductName",
+  "PIMProductSearchText",
+  "BusinessLine",
+  "CountrySoldTo",
+  "ManufacturerSearchText",
+  "IssuedBy",
+  "Supplier",
+  "DocumentTypeSearchText",
+  "SubDocumentTypeSearchText",
+  "SupplierEmail",
+  "OriginalFilename",
+  "Confidentiality",
+  "DocumentLanguage",
+  "CustomerName",
+  "BatchNumber",
+  "DocumentDate",
+  "ExpiryDate",
+  "NextReviewDate",
+  "AssignedReviewers",
+  "Created",
+  "AuthorTitle",
+  "Modified",
+  "EditorTitle",
+  "UploadStatus",
+  "DocVersion",
+  "ProgressStatus",
+  "id",
+] as const;
+
+const BUILT_IN_VIEW_IDS = new Set([
+  "myLobby",
+  "default",
+  "byClient",
+  "byDocType",
+  "summary",
+]);
+
 export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
   {
     id: "myLobby",
@@ -2234,7 +2277,8 @@ export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
     isBuiltIn: true,
     grouping: [],
     sorting: [{ id: "id", desc: true }],
-    columnVisibility: {},
+    columnVisibility: { DocumentStatus: false },
+    columnOrder: [...DEFAULT_COLUMN_ORDER],
     columnFilters: [],
   },
   {
@@ -2243,7 +2287,8 @@ export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
     isBuiltIn: true,
     grouping: [],
     sorting: [{ id: "id", desc: true }],
-    columnVisibility: {},
+    columnVisibility: { DocumentStatus: false },
+    columnOrder: [...DEFAULT_COLUMN_ORDER],
     columnFilters: [],
   },
   {
@@ -2252,7 +2297,8 @@ export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
     isBuiltIn: true,
     grouping: ["ManufacturerSearchText"],
     sorting: [{ id: "ManufacturerSearchText", desc: false }],
-    columnVisibility: {},
+    columnVisibility: { DocumentStatus: false },
+    columnOrder: [...DEFAULT_COLUMN_ORDER],
     columnFilters: [],
   },
   {
@@ -2261,7 +2307,8 @@ export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
     isBuiltIn: true,
     grouping: ["DocumentTypeSearchText"],
     sorting: [{ id: "DocumentTypeSearchText", desc: false }],
-    columnVisibility: {},
+    columnVisibility: { DocumentStatus: false },
+    columnOrder: [...DEFAULT_COLUMN_ORDER],
     columnFilters: [],
   },
   {
@@ -2274,7 +2321,9 @@ export const DEFAULT_GLOBAL_VIEWS: ITableViewPreset[] = [
       Alerts: false,
       CountrySoldTo: false,
       Confidentiality: false,
+      DocumentStatus: false,
     },
+    columnOrder: [...DEFAULT_COLUMN_ORDER],
     columnFilters: [],
   },
 ];
@@ -2287,7 +2336,19 @@ export const getGlobalViews = async (sp: SPFI): Promise<ITableViewPreset[]> => {
     const content = await sp.web.getFileByServerRelativePath(filePath).getText();
     const parsed = JSON.parse(content);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((v: ITableViewPreset) => ({ ...v, isBuiltIn: true }));
+      return parsed.map((v: ITableViewPreset) => ({
+        ...v,
+        ...(BUILT_IN_VIEW_IDS.has(v.id)
+          ? {
+              columnOrder: [...DEFAULT_COLUMN_ORDER],
+              columnVisibility: {
+                ...v.columnVisibility,
+                DocumentStatus: false,
+              },
+            }
+          : {}),
+        isBuiltIn: true,
+      }));
     }
   } catch (e) {
     // File does not exist or not accessible; return defaults
