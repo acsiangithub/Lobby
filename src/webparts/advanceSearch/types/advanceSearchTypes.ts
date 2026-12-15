@@ -28,7 +28,7 @@ export type doclib_AllProducts = {
   OriginalFilename?: string;
   PossibleDuplicatedFile?: string;
   DocumentIdToOverwrite?: string;
-  ReviewedBy?: string;
+  AssignedReviewers?: string;
   UploadStatus?: string;
   OData__dlc_DocId?: string;
   DocVersion?: number | string | null;

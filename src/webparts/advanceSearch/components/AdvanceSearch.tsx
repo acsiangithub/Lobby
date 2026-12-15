@@ -134,6 +134,7 @@ import EditPropertiesDialog from "./EditPropertiesDialog";
 import FilePreviewDialog from "./FilePreviewDialog";
 
 const BATCH_SIZE = 500;
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
 
 type IUploadStatus = {
   id: string;
@@ -1719,6 +1720,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const [hasMoreRecords, setHasMoreRecords] = React.useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = React.useState<boolean>(false);
   const [isBrowseMode, setIsBrowseMode] = React.useState<boolean>(true);
+  const silentRefreshInProgressRef = React.useRef(false);
 
   // State for File Context Menu & Custom Edit Properties Dialog
   const [fileMenuAnchorEl, setFileMenuAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -2768,6 +2770,78 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       setIsLoadingMore(false);
     }
   };
+
+  React.useEffect(() => {
+    if (
+      !isBrowseMode ||
+      resultsLoading ||
+      isLoadingMore ||
+      isEditDialogOpen
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const refreshFirstBatch = async (): Promise<void> => {
+      if (
+        cancelled ||
+        document.visibilityState !== "visible" ||
+        silentRefreshInProgressRef.current
+      ) {
+        return;
+      }
+
+      const needsAuthorFilter = !props.isSiteAdmin || selectedViewId === "myLobby";
+      if (needsAuthorFilter && !currentUserId) {
+        console.error("Cannot refresh My Lobby because the current SharePoint user ID is unavailable.");
+        return;
+      }
+
+      silentRefreshInProgressRef.current = true;
+      try {
+        const result = await loadRecordsBatchService(
+          activeSp,
+          undefined,
+          BATCH_SIZE,
+          needsAuthorFilter ? currentUserId : undefined
+        );
+        if (cancelled) return;
+
+        setItems_AllProducts(result.items);
+        setNextSkipId(result.nextSkipId);
+        setHasMoreRecords(result.hasMore);
+      } catch (error) {
+        console.error("Automatic record refresh failed:", error);
+      } finally {
+        silentRefreshInProgressRef.current = false;
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void refreshFirstBatch();
+    }, AUTO_REFRESH_INTERVAL_MS);
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState === "visible") {
+        void refreshFirstBatch();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [
+    activeSp,
+    currentUserId,
+    isBrowseMode,
+    isEditDialogOpen,
+    isLoadingMore,
+    props.isSiteAdmin,
+    resultsLoading,
+    selectedViewId,
+  ]);
 
   const handleOpenSearchDialog = (): void => {
     setIsSearchDialogOpen(true);
@@ -4513,14 +4587,24 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         },
       },
       {
-        accessorKey: "ReviewedBy",
-        header: "Reviewed by",
+        accessorKey: "AssignedReviewers",
+        header: "Assigned Reviewers",
         size: 150,
         minSize: 130,
         filterFn: "contains",
-        Cell: ({ cell }) => {
+        Cell: ({ cell, column }) => {
           const raw = String(cell.getValue() || "").trim();
-          return <span>{raw || "-"}</span>;
+          if (!raw || raw === "-") return "-";
+          const items = raw
+            .split(/[\r\n;,]+/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+          return (
+            <CollapsibleItemList
+              items={items}
+              filterValues={column.getFilterValue()}
+            />
+          );
         },
       },
       {
@@ -4564,7 +4648,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           const d = dayjs(value);
           if (!d.isValid()) return "-";
 
-          return d.format("DD/MM/YYYY");
+          return d.format("DD/MM/YYYY HH:mm");
         },
       },
       {
@@ -4599,7 +4683,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           const d = dayjs(value);
           if (!d.isValid()) return "-";
 
-          return d.format("DD/MM/YYYY");
+          return d.format("DD/MM/YYYY HH:mm");
         },
       },
       {

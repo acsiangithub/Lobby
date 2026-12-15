@@ -40,6 +40,18 @@ export const mapSharePointItemsToProducts = (
     const createdDate = item.Created ? new Date(item.Created) : null;
     const expiryDate = item.Expiry_x0020_Date ? new Date(item.Expiry_x0020_Date) : null;
     const nextReviewDate = item.Next_x0020_Review_x0020_Date ? new Date(item.Next_x0020_Review_x0020_Date) : null;
+    const reviewers = item.Reviewed_x0020_by;
+    const reviewerPeople = Array.isArray(reviewers)
+      ? reviewers
+      : Array.isArray(reviewers?.results)
+      ? reviewers.results
+      : reviewers?.Title
+      ? [reviewers]
+      : [];
+    const assignedReviewers = reviewerPeople
+      .map((person: any) => person?.Title || "")
+      .filter(Boolean)
+      .join("; ");
 
     // Resolve Products from lookup PIMProductCode
     const pimProducts = (item.PIMProductCode ?? []).map((p: any) => ({
@@ -97,12 +109,7 @@ export const mapSharePointItemsToProducts = (
       DocumentIdToOverwrite: choiceToString(
         item.Document_x0020_ID_x0020_to_x0020_Overwrite ?? ""
       ),
-      ReviewedBy: Array.isArray(item.Reviewed_x0020_by)
-        ? item.Reviewed_x0020_by
-            .map((person: any) => person?.Title || "")
-            .filter(Boolean)
-            .join("; ")
-        : item.Reviewed_x0020_by?.Title || "",
+      AssignedReviewers: assignedReviewers,
       UploadStatus: choiceToString(item.UploadStatus ?? ""),
       OData__dlc_DocId:
         (typeof item.OData__dlc_DocId === "string" ? item.OData__dlc_DocId : "") ||
