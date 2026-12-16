@@ -322,6 +322,7 @@ export interface ILibraryColumnChoices {
   issuedBy: string[];
   documentStatus: string[];
   documentLanguage: string[];
+  confirmation: string[];
 }
 
 export interface IListFieldMetadata {
@@ -342,6 +343,7 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
       issuedBy: [],
       documentStatus: [],
       documentLanguage: [],
+      confirmation: [],
     },
   };
 
@@ -354,7 +356,7 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
       list.fields
         .select("InternalName", "CustomFormatter", "Choices")
         .filter(
-          "InternalName eq 'Business_x0020_Line' or InternalName eq 'Country' or InternalName eq 'Confidentiality' or InternalName eq 'Alerts' or InternalName eq 'Document_x0020_Status' or InternalName eq 'Expiry_x0020_Date' or InternalName eq 'Next_x0020_Review_x0020_Date' or InternalName eq 'Issued_x0020_By' or InternalName eq 'Document_x0020_Language'"
+          "InternalName eq 'Business_x0020_Line' or InternalName eq 'Country' or InternalName eq 'Confidentiality' or InternalName eq 'Alerts' or InternalName eq 'Document_x0020_Status' or InternalName eq 'Expiry_x0020_Date' or InternalName eq 'Next_x0020_Review_x0020_Date' or InternalName eq 'Issued_x0020_By' or InternalName eq 'Document_x0020_Language' or InternalName eq 'Confirmation'"
         )(),
       list.defaultView
         .select("Id", "ServerRelativeUrl")()
@@ -386,6 +388,7 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
     let issuedByChoices: string[] = [];
     let docStatusChoices: string[] = [];
     let docLangChoices: string[] = [];
+    let confirmationChoices: string[] = [];
 
     fields.forEach((f: any) => {
       const choices: string[] = Array.isArray(f.Choices) ? f.Choices : [];
@@ -417,6 +420,8 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
         issuedByChoices = choices;
       } else if (f.InternalName === "Document_x0020_Language") {
         docLangChoices = choices;
+      } else if (f.InternalName === "Confirmation") {
+        confirmationChoices = choices;
       } else if (f.InternalName === "Expiry_x0020_Date") {
         if (f.CustomFormatter) {
           expiryDateFormatter = f.CustomFormatter;
@@ -455,6 +460,9 @@ export const loadListFieldMetadata = async (sp: SPFI): Promise<IListFieldMetadat
           a.localeCompare(b, undefined, { sensitivity: "base" })
         ),
         documentLanguage: docLangChoices.sort((a, b) =>
+          a.localeCompare(b, undefined, { sensitivity: "base" })
+        ),
+        confirmation: confirmationChoices.sort((a, b) =>
           a.localeCompare(b, undefined, { sensitivity: "base" })
         ),
       },
@@ -1490,6 +1498,7 @@ export interface ILoadedItemForEdit {
   nextReviewDate?: Date | null;
   documentLanguage?: string[];
   documentStatus?: string;
+  confirmation?: string;
   customerName?: string;
   batchNumber?: string;
   businessLines?: string[];
@@ -1524,6 +1533,7 @@ export const loadItemDetailsForEdit = async (
       "Next_x0020_Review_x0020_Date",
       "Document_x0020_Language",
       "Document_x0020_Status",
+      "Confirmation",
       "Customer_x0020_Name",
       "Batch_x0020_Number"
     )
@@ -1737,6 +1747,7 @@ export const loadItemDetailsForEdit = async (
       ? String(raw.Document_x0020_Language).split(/[\r\n;,]+/).map((s) => s.trim()).filter(Boolean)
       : [],
     documentStatus: choiceToString(raw.Document_x0020_Status),
+    confirmation: choiceToString(raw.Confirmation),
     customerName: raw.Customer_x0020_Name || "",
     batchNumber: raw.Batch_x0020_Number || "",
     businessLines: choiceToString(raw.Business_x0020_Line)
@@ -1789,6 +1800,9 @@ export interface IEditPropertiesPayload {
 
   documentStatusModified?: boolean;
   documentStatus?: string;
+
+  confirmationModified?: boolean;
+  confirmation?: string;
 
   customerNameModified?: boolean;
   customerName?: string;
@@ -2166,6 +2180,10 @@ export const updateItemProperties = async (
   // 13. Document Status (choice)
   if (payload.documentStatusModified) {
     combinedUpdatePayload["Document_x0020_Status"] = safeText(payload.documentStatus);
+  }
+
+  if (payload.confirmationModified) {
+    combinedUpdatePayload["Confirmation"] = safeText(payload.confirmation);
   }
 
   // 14. Customer Name (text)

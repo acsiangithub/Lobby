@@ -134,7 +134,7 @@ import EditPropertiesDialog from "./EditPropertiesDialog";
 import FilePreviewDialog from "./FilePreviewDialog";
 
 const BATCH_SIZE = 500;
-const AUTO_REFRESH_INTERVAL_MS = 30_000;
+const AUTO_REFRESH_INTERVAL_MS = 45_000;
 
 type IUploadStatus = {
   id: string;
@@ -1213,6 +1213,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     issuedBy: [],
     documentStatus: [],
     documentLanguage: [],
+    confirmation: [],
   });
   const [defaultLibraryViewUrl, setDefaultLibraryViewUrl] = React.useState<string | null>(null);
   const [libraryListId, setLibraryListId] = React.useState<string | null>(null);
@@ -1506,8 +1507,11 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   });
 
   const [sorting, setSorting] = React.useState<MRT_SortingState>([
-    { id: "id", desc: true },
+    { id: "Modified", desc: true },
   ]);
+  React.useEffect(() => {
+    setSorting([{ id: "Modified", desc: true }]);
+  }, [items_AllProducts]);
   const [columnVisibility, setColumnVisibility] = React.useState<MRT_VisibilityState>({});
   const [columnOrder, setColumnOrder] = React.useState<string[]>([]);
   const [columnPinning, setColumnPinning] = React.useState<MRT_ColumnPinningState>({
@@ -1723,7 +1727,9 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
   const [hasMoreRecords, setHasMoreRecords] = React.useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = React.useState<boolean>(false);
   const [isBrowseMode, setIsBrowseMode] = React.useState<boolean>(true);
-  const silentRefreshInProgressRef = React.useRef(false);
+  const firstBatchRefreshPromiseRef = React.useRef<
+    ReturnType<typeof loadRecordsBatchService> | null
+  >(null);
 
   // State for File Context Menu & Custom Edit Properties Dialog
   const [fileMenuAnchorEl, setFileMenuAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -2087,6 +2093,40 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     };
   }, []);
 
+  const loadFirstBatch = React.useCallback(async () => {
+    const needsAuthorFilter = !props.isSiteAdmin || selectedViewId === "myLobby";
+    if (needsAuthorFilter && !currentUserId) {
+      throw new Error("Cannot refresh My Lobby because the current SharePoint user ID is unavailable.");
+    }
+
+    return loadRecordsBatchService(
+      activeSp,
+      undefined,
+      BATCH_SIZE,
+      needsAuthorFilter ? currentUserId : undefined
+    );
+  }, [activeSp, currentUserId, props.isSiteAdmin, selectedViewId]);
+
+  const refreshFirstBatch = React.useCallback(
+    async (waitForInFlight: boolean) => {
+      while (firstBatchRefreshPromiseRef.current) {
+        if (!waitForInFlight) return null;
+        await firstBatchRefreshPromiseRef.current.catch(() => undefined);
+      }
+
+      const refreshPromise = loadFirstBatch();
+      firstBatchRefreshPromiseRef.current = refreshPromise;
+      try {
+        return await refreshPromise;
+      } finally {
+        if (firstBatchRefreshPromiseRef.current === refreshPromise) {
+          firstBatchRefreshPromiseRef.current = null;
+        }
+      }
+    },
+    [loadFirstBatch]
+  );
+
   // Save handler for Single and Bulk Edit (with Optimistic UI in memory)
   const handleSaveItemProperties = React.useCallback(
     async (payload: IEditPropertiesPayload, itemIds: number[]): Promise<void> => {
@@ -2219,6 +2259,10 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             updated.DocumentStatus = payload.documentStatus;
           }
 
+          if (payload.confirmationModified) {
+            updated.Confirmation = payload.confirmation || "";
+          }
+
           // 14. Customer Name
           if (payload.customerNameModified && payload.customerName !== undefined) {
             updated.CustomerName = payload.customerName ? payload.customerName.trim().toUpperCase() : payload.customerName;
@@ -2232,8 +2276,46 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           return updated;
         });
       });
+
+      try {
+        if (itemIds.length === 1) {
+          const refreshedItem = await fetchSingleProductItemService(activeSp, itemIds[0]);
+          if (refreshedItem) {
+            setItems_AllProducts((currentItems) =>
+              currentItems.map((item) =>
+                item.id === refreshedItem.id ? refreshedItem : item
+              )
+            );
+          } else {
+            console.warn(`Saved item ${itemIds[0]} but could not reload it in the results.`);
+          }
+        } else if (isBrowseMode) {
+          const result = await refreshFirstBatch(true);
+          if (result) {
+            setItems_AllProducts(result.items);
+            setNextSkipId(result.nextSkipId);
+            setHasMoreRecords(result.hasMore);
+          }
+        } else {
+          const refreshedItems = await Promise.all(
+            itemIds.map((id) => fetchSingleProductItemService(activeSp, id))
+          );
+          const refreshedById = new Map(
+            refreshedItems
+              .filter((item): item is doclib_AllProducts => item !== null)
+              .map((item) => [item.id, item])
+          );
+          setItems_AllProducts((currentItems) =>
+            currentItems.map((item) =>
+              item.id !== undefined ? refreshedById.get(item.id) || item : item
+            )
+          );
+        }
+      } catch (error) {
+        console.error("Saved item properties, but could not refresh the results:", error);
+      }
     },
-    [activeSp]
+    [activeSp, isBrowseMode, refreshFirstBatch]
   );
 
   React.useEffect(() => {
@@ -2353,7 +2435,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
         if (presets && presets.length > 0) {
           const normalizedPresets = presets.map((preset) =>
             preset.id === "default"
-              ? { ...preset, sorting: [{ id: "id", desc: true }] }
+              ? { ...preset, sorting: [{ id: "Modified", desc: true }] }
               : preset
           );
           const viewsWithMyLobby = normalizedPresets.some((preset) => preset.id === "myLobby")
@@ -2367,7 +2449,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
           if (activePreset) {
             applyPresetToTable({
               ...activePreset,
-              sorting: [{ id: "id", desc: true }],
+              sorting: [{ id: "Modified", desc: true }],
             });
           }
         }
@@ -2785,47 +2867,32 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
     }
 
     let cancelled = false;
-    const refreshFirstBatch = async (): Promise<void> => {
+    const runScheduledRefresh = async (): Promise<void> => {
       if (
         cancelled ||
-        document.visibilityState !== "visible" ||
-        silentRefreshInProgressRef.current
+        document.visibilityState !== "visible"
       ) {
         return;
       }
 
-      const needsAuthorFilter = !props.isSiteAdmin || selectedViewId === "myLobby";
-      if (needsAuthorFilter && !currentUserId) {
-        console.error("Cannot refresh My Lobby because the current SharePoint user ID is unavailable.");
-        return;
-      }
-
-      silentRefreshInProgressRef.current = true;
       try {
-        const result = await loadRecordsBatchService(
-          activeSp,
-          undefined,
-          BATCH_SIZE,
-          needsAuthorFilter ? currentUserId : undefined
-        );
-        if (cancelled) return;
+        const result = await refreshFirstBatch(false);
+        if (cancelled || !result) return;
 
         setItems_AllProducts(result.items);
         setNextSkipId(result.nextSkipId);
         setHasMoreRecords(result.hasMore);
       } catch (error) {
         console.error("Automatic record refresh failed:", error);
-      } finally {
-        silentRefreshInProgressRef.current = false;
       }
     };
 
     const intervalId = window.setInterval(() => {
-      void refreshFirstBatch();
+      void runScheduledRefresh();
     }, AUTO_REFRESH_INTERVAL_MS);
     const handleVisibilityChange = (): void => {
       if (document.visibilityState === "visible") {
-        void refreshFirstBatch();
+        void runScheduledRefresh();
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -2836,14 +2903,11 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [
-    activeSp,
-    currentUserId,
     isBrowseMode,
     isEditDialogOpen,
     isLoadingMore,
-    props.isSiteAdmin,
+    refreshFirstBatch,
     resultsLoading,
-    selectedViewId,
   ]);
 
   const handleOpenSearchDialog = (): void => {
@@ -4299,7 +4363,7 @@ const AdvanceSearch: React.FC<IAdvanceSearchProps> = (props) => {
             ? "#FFA500"
             : progressStatus === "Ready to move" || !progressStatus
             ? "#008000"
-            : "#ff0000";
+            : undefined;
           return <span style={{ color }}>{text}</span>;
         },
       },

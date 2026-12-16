@@ -749,6 +749,9 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
   const [documentStatus, setDocumentStatus] = React.useState<string>("");
   const [documentStatusModified, setDocumentStatusModified] = React.useState<boolean>(false);
 
+  const [confirmation, setConfirmation] = React.useState<string>("");
+  const [confirmationModified, setConfirmationModified] = React.useState<boolean>(false);
+
   const [customerName, setCustomerName] = React.useState<string>("");
   const [customerNameModified, setCustomerNameModified] = React.useState<boolean>(false);
 
@@ -789,6 +792,21 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
   const availableConfidentiality = libraryChoices?.confidentiality || [];
   const availableDocStatus = libraryChoices?.documentStatus || [];
   const availableDocLanguage = libraryChoices?.documentLanguage || [];
+  const availableConfirmation = libraryChoices?.confirmation || [];
+  const alertsDisplay = React.useMemo(() => {
+    const alertValues: string[] = [];
+    selectedItems.forEach((item) => {
+      const rawAlerts: unknown = item.Alerts;
+      const values: unknown[] = Array.isArray(rawAlerts) ? rawAlerts : [rawAlerts];
+      values.forEach((value) => {
+        String(value ?? "").split(",").forEach((part) => {
+          const trimmed = part.trim();
+          if (trimmed) alertValues.push(trimmed);
+        });
+      });
+    });
+    return Array.from(new Set(alertValues)).join(", ");
+  }, [selectedItems]);
   const isNextReviewDateReadOnly = Boolean(documentDate?.isValid() || expiryDate?.isValid());
   const isConfidentialityReadOnly = Boolean(
     selectedDocumentType?.Title?.trim() ||
@@ -813,6 +831,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
     setNextReviewDate(null);
     setDocumentLanguage([]);
     setDocumentStatus("");
+    setConfirmation("");
     setCustomerName("");
     setBatchNumber("");
 
@@ -829,6 +848,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
     setNextReviewDateModified(false);
     setDocumentLanguageModified(false);
     setDocumentStatusModified(false);
+    setConfirmationModified(false);
     setCustomerNameModified(false);
     setBatchNumberModified(false);
 
@@ -933,6 +953,9 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
       setDocumentStatus(itemToEdit.DocumentStatus || "");
       setDocumentStatusModified(true);
 
+      setConfirmation(itemToEdit.Confirmation || "");
+      setConfirmationModified(true);
+
       setCustomerName(itemToEdit.CustomerName || "");
       setCustomerNameModified(true);
 
@@ -995,6 +1018,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
           if (live.nextReviewDate !== undefined) setNextReviewDate(live.nextReviewDate ? dayjs(live.nextReviewDate) : null);
           if (live.documentLanguage !== undefined) setDocumentLanguage(live.documentLanguage || []);
           if (live.documentStatus !== undefined) setDocumentStatus(live.documentStatus || "");
+          if (live.confirmation !== undefined) setConfirmation(live.confirmation || "");
           if (live.customerName !== undefined) setCustomerName(live.customerName || "");
           if (live.batchNumber !== undefined) setBatchNumber(live.batchNumber || "");
         })
@@ -1510,6 +1534,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
       !nextReviewDateModified &&
       !documentLanguageModified &&
       !documentStatusModified &&
+      !confirmationModified &&
       !customerNameModified &&
       !batchNumberModified
     ) {
@@ -1561,6 +1586,9 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
         documentStatusModified,
         documentStatus: documentStatusModified ? documentStatus || undefined : undefined,
 
+        confirmationModified,
+        confirmation: confirmationModified ? confirmation || undefined : undefined,
+
         customerNameModified,
         customerName: customerNameModified ? (customerName ? customerName.trim().toUpperCase() : "") : undefined,
 
@@ -1592,6 +1620,7 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
       nextReviewDateModified ||
       documentLanguageModified ||
       documentStatusModified ||
+      confirmationModified ||
       customerNameModified ||
       batchNumberModified
     : true;
@@ -1950,29 +1979,6 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
           />
         </Box>
 
-        <Box
-          sx={{
-            display: { xs: "grid", lg: "contents" },
-            gridTemplateColumns: "1fr",
-            gap: 2,
-          }}
-        >
-          <TextField
-            fullWidth
-            size="small"
-            label="Business Line"
-            value={businessLines.join(", ")}
-            InputProps={{ readOnly: true }}
-          />
-          <TextField
-            fullWidth
-            size="small"
-            label="Country Sold To"
-            value={countrySoldToValues.join(", ")}
-            InputProps={{ readOnly: true }}
-          />
-        </Box>
-
         {/* 2. Client (multi value) */}
         <Box sx={{ gridColumn: { xs: "auto", lg: "1 / -1" } }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 0.5 }}>
@@ -2041,6 +2047,75 @@ export const EditPropertiesDialog: React.FC<IEditPropertiesDialogProps> = ({
                 }}
               />
             )}
+          />
+        </Box>
+
+        {/* Confirmation */}
+        <Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={{ fontSize: "13px", fontWeight: 600 }}>
+              Confirmation
+            </Typography>
+            {isBulkEdit && confirmationModified && (
+              <Chip size="small" label="Modified" color="primary" variant="outlined" sx={{ height: "18px", fontSize: "10px" }} />
+            )}
+          </Box>
+          <FormControl fullWidth size="small">
+            <Select
+              value={confirmation}
+              displayEmpty
+              onChange={(e) => {
+                setConfirmation(e.target.value);
+                setConfirmationModified(true);
+              }}
+              input={<OutlinedInput />}
+              renderValue={(selected) => {
+                if (!selected) {
+                  return <span style={{ color: "#aaa" }}>{isBulkEdit && !confirmationModified ? "(Unchanged)" : "Select..."}</span>;
+                }
+                return selected;
+              }}
+            >
+              <MenuItem value=""><em>None / Clear</em></MenuItem>
+              {availableConfirmation.map((opt) => (
+                <MenuItem key={opt} value={opt}>{opt}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+
+        <Box>
+          <Typography variant="subtitle2" sx={{ fontSize: "13px", fontWeight: 600, mb: 0.5 }}>
+            Alerts
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            value={alertsDisplay}
+            InputProps={{ readOnly: true }}
+          />
+        </Box>
+
+        <Box
+          sx={{
+            display: { xs: "grid", lg: "contents" },
+            gridTemplateColumns: "1fr",
+            gap: 2,
+          }}
+        >
+          <TextField
+            fullWidth
+            size="small"
+            label="Business Line"
+            value={businessLines.join(", ")}
+            InputProps={{ readOnly: true }}
+          />
+          <TextField
+            fullWidth
+            size="small"
+            label="Country Sold To"
+            value={countrySoldToValues.join(", ")}
+            InputProps={{ readOnly: true }}
           />
         </Box>
 
